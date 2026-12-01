@@ -1,0 +1,17 @@
+services:
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      BACKEND_URL: http://app:3000
+      REFLECTION_STORE: /app/data/pending_reflections.json
+    volumes:
+      - ./data:/app/data
+    networks:
+      - rels-network
+    restart: unless-stopped
+
+networks:
+  rels-network:
+    external: true
+    name: rels-back_rels-network
