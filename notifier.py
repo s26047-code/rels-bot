@@ -240,10 +240,10 @@ class Notifier:
         if graduates:
             embed = self._base_embed(
                 None,
-                "졸업생은 추적이 불가능해 소감 요청을 보내지 못했습니다. 직접 연락 부탁드립니다.",
+                "선생님·졸업생은 추적이 불가능해 소감 요청을 보내지 못했습니다. 직접 연락 부탁드립니다.",
             )
             embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
-            embed.add_field(name="졸업생 연사", value=", ".join(graduates)[:FIELD_VALUE_LIMIT], inline=False)
+            embed.add_field(name="선생님·졸업생 연사", value=", ".join(graduates)[:FIELD_VALUE_LIMIT], inline=False)
             await self._send_teacher(embed=embed)
 
     def find_pending(self, user_id, lecture_id):
