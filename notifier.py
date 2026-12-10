@@ -216,7 +216,6 @@ class Notifier:
                 "강연 소감을 남겨 주세요.\n"
                 "아래 버튼을 눌러 작성해 주시면 담당 선생님께 전달됩니다.",
             )
-            embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
             embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
             embed.add_field(name="장소", value=lecture.get("location") or "-")
             await member.send(embed=embed, view=reflection_view(lecture["id"]))
