@@ -24,7 +24,7 @@ class ReflectionModal(discord.ui.Modal):
             await interaction.response.send_message("이미 제출했거나 요청이 없는 소감입니다.")
             return
 
-        await interaction.response.send_message("전달에 성공하였습니다.")
+        await interaction.response.send_message("참여해주셔서 감사합니다!")
         if interaction.message:  # 다시 누르지 못하게 버튼을 없앤다
             await interaction.message.edit(view=None)
 
