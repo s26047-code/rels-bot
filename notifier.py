@@ -232,7 +232,7 @@ class Notifier:
             embed = self._base_embed(
                 None,
                 f"**{lecture['title']}** 연사 중 디스코드에서 찾지 못한 사람이 있어 소감 요청을 보내지 못했습니다.\n"
-                "서버 닉네임이 '학번 이름' 형식인지 확인해 주시거나, 직접 소감을 부탁드립니다.",
+                "번거로우시겠지만 직접 소감 전달 연락 부탁드립니다.",
             )
             embed.add_field(name="찾지 못한 연사", value=", ".join(not_found)[:FIELD_VALUE_LIMIT], inline=False)
             await self._send_teacher(embed=embed)
