@@ -3,6 +3,12 @@
 사용법 (봇을 먼저 켜 둔 상태에서):
     python test_send.py LECTURE_APPROVED
     python test_send.py all
+    python test_send.py LONG_ROSTER   # 명단이 길 때 카드가 나눠지는지 확인
+
+LECTURE_ENDED 하나로 아래 메시지가 전부 온다.
+    - 1213 이다원  → 소감 요청 DM (버튼 눌러 제출하면 수미쌤께 '연사 소감' 카드)
+    - 9999 없는학생 → 수미쌤께 '찾지 못한 연사' 카드
+    - 박졸업(학번 없음) → 수미쌤께 '선생님·졸업생' 카드
 """
 import json
 import os
@@ -27,6 +33,15 @@ LECTURE = {
     "lectureTime": "19:30:00",
     "applicationDeadline": "2026-12-05T23:55:00",
 }
+# 강연 종료용: 소감 요청 / 못 찾은 학생 / 선생님·졸업생 안내가 한 번에 다 오도록 연사를 섞는다.
+ENDED_LECTURE = {
+    **LECTURE,
+    "speakers": [
+        {"name": "이다원", "studentNumber": "1213"},
+        {"name": "없는학생", "studentNumber": "9999"},
+        {"name": "박졸업"},
+    ],
+}
 ROSTER = [
     {"studentNumber": "1101", "name": "강민우"},
     {"studentNumber": "1102", "name": "곽민서"},
@@ -43,7 +58,14 @@ SAMPLES = {
     "NOTICE_CREATED": {"type": "NOTICE_CREATED",
                        "notice": {"title": "테스트 공지", "content": "공지 내용이 이렇게 보입니다."}},
     # 연사 학번을 내 서버 닉네임 학번으로 바꾸면 소감 요청 DM이 나에게 온다.
-    "LECTURE_ENDED": {"type": "LECTURE_ENDED", "lecture": LECTURE},
+    "LECTURE_ENDED": {"type": "LECTURE_ENDED", "lecture": ENDED_LECTURE},
+}
+
+# all에는 안 들어가는 추가 테스트
+EXTRA = {
+    # 신청자 150명: 명단 칸이 나눠지고 '(이어서)' 카드가 따로 오는지 확인 (가짜 학번이라 멘션은 안 감)
+    "LONG_ROSTER": {"type": "LECTURE_REMINDER", "lecture": LECTURE,
+                    "roster": [{"studentNumber": f"9{i:03d}", "name": f"테스트{i}"} for i in range(1, 151)]},
 }
 
 
@@ -63,6 +85,6 @@ def send(event):
 
 if __name__ == "__main__":
     name = sys.argv[1] if len(sys.argv) > 1 else "all"
-    targets = SAMPLES.values() if name == "all" else [SAMPLES[name]]
+    targets = SAMPLES.values() if name == "all" else [{**SAMPLES, **EXTRA}[name]]
     for event in targets:
         send(event)
