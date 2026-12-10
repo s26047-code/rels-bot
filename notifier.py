@@ -24,6 +24,7 @@ REFLECTION_STORE = os.getenv("REFLECTION_STORE", "pending_reflections.json")
 
 # 디스코드 글자 수 제한
 CONTENT_LIMIT = 2000      # 일반 메시지
+TITLE_LIMIT = 256         # 카드 제목
 FIELD_VALUE_LIMIT = 1024  # 카드 필드 값
 ROSTER_PER_EMBED = 4000   # 카드 하나에 넣을 명단 글자 수 (카드 전체 6000자 제한에 여유를 둔 값)
 
@@ -211,8 +212,7 @@ class Notifier:
                 continue
 
             embed = self._base_embed(
-                None,
-                f"**{lecture['title']}** 강연 소감을 남겨 주세요.\n"
+                "강연 소감",
                 "아래 버튼을 눌러 작성해 주시면 담당 선생님께 전달됩니다.",
             )
             embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
@@ -230,8 +230,8 @@ class Notifier:
         if not_found:
             # 서버 닉네임이 '학번 이름'이 아니라 못 찾은 연사는 선생님께 알려서 직접 받도록 한다.
             embed = self._base_embed(
-                None,
-                f"**{lecture['title']}** 연사 중 디스코드에서 찾지 못한 사람이 있어 소감 요청을 보내지 못했습니다.\n"
+                lecture["title"][:TITLE_LIMIT],
+                "연사 중 디스코드에서 찾지 못한 사람이 있어 소감 요청을 보내지 못했습니다.\n"
                 "번거로우시겠지만 직접 소감 전달 연락 부탁드립니다.",
             )
             embed.add_field(name="찾지 못한 연사", value=", ".join(not_found)[:FIELD_VALUE_LIMIT], inline=False)
@@ -239,10 +239,9 @@ class Notifier:
 
         if graduates:
             embed = self._base_embed(
-                None,
+                lecture["title"][:TITLE_LIMIT],
                 "선생님·졸업생은 추적이 불가능해 소감 요청을 보내지 못했습니다. 직접 연락 부탁드립니다.",
             )
-            embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
             embed.add_field(name="선생님·졸업생 연사", value=", ".join(graduates)[:FIELD_VALUE_LIMIT], inline=False)
             await self._send_teacher(embed=embed)
 
