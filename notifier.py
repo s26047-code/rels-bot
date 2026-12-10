@@ -22,6 +22,11 @@ LECTURE_ENDED = "LECTURE_ENDED"            # 강의 종료             → 연�
 # 소감 답장을 기다리는 연사 목록을 저장하는 파일 (봇을 재시작해도 유지되게)
 REFLECTION_STORE = os.getenv("REFLECTION_STORE", "pending_reflections.json")
 
+# 디스코드 글자 수 제한
+CONTENT_LIMIT = 2000      # 일반 메시지
+FIELD_VALUE_LIMIT = 1024  # 카드 필드 값
+ROSTER_PER_EMBED = 4000   # 카드 하나에 넣을 명단 글자 수 (카드 전체 6000자 제한에 여유를 둔 값)
+
 
 def _env_int(name):
     value = os.getenv(name)
@@ -41,6 +46,35 @@ def _time(value):
 def _datetime(value):
     """'2026-10-26T23:55:00' → '10-26 23:55'"""
     return f"{value[5:10]} {value[11:16]}" if value else "-"
+
+
+def _lecture_datetime(lecture):
+    """강연 날짜 + 시간 → '10-27 19:30' (시간이 없으면 날짜만)"""
+    date = _date(lecture.get("lectureDate"))
+    time = lecture.get("lectureTime")
+    return f"{date} {_time(time)}" if time else date
+
+
+def _person(person):
+    """학번이 있으면 '학번 이름', 없으면(선생님·졸업생) '이름'만."""
+    student_number = person.get("studentNumber")
+    name = person.get("name", "")
+    return f"{student_number} {name}" if student_number else name
+
+
+def _chunk_lines(lines, limit, sep="\n"):
+    """줄 목록을 limit 글자를 넘지 않는 덩어리들로 나눈다."""
+    chunks, current = [], ""
+    for line in lines:
+        candidate = f"{current}{sep}{line}" if current else line
+        if current and len(candidate) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    return chunks
 
 
 class Notifier:
@@ -80,7 +114,8 @@ class Notifier:
     async def lecture_approved(self, event):
         lecture = event["lecture"]
         embed = self._lecture_embed(lecture, "✨새 릴레이 스터디가 등록됐어요!")
-        await self._send(self.public_channel_id, content=self._grade_mentions(lecture), embed=embed)
+        content = self._grade_mentions(lecture) or None
+        await self._send(self.public_channel_id, content=content, embed=embed)
 
     async def application_opened(self, event):
         lecture = event["lecture"]
@@ -88,7 +123,8 @@ class Notifier:
             lecture, "🔔신청이 시작됐어요!",
             description=f"**{lecture['title']}** 강연 신청이 시작됐습니다!",
         )
-        await self._send(self.public_channel_id, content=self._grade_mentions(lecture), embed=embed)
+        content = self._grade_mentions(lecture) or None
+        await self._send(self.public_channel_id, content=content, embed=embed)
 
     async def lecture_confirmed(self, event):
         lecture = event["lecture"]
@@ -96,88 +132,119 @@ class Notifier:
             lecture, "✅릴레이 스터디 개설 확정!",
             description=f"**{lecture['title']}** 강연이 10명 이상 모여 개설 확정됐습니다!",
         )
-        await self._send(self.public_channel_id, content="릴레이 스터디 개설이 확정됐어요!", embed=embed)
+        await self._send(self.public_channel_id, embed=embed)
 
     async def application_closed(self, event):
         lecture = event["lecture"]
         roster = event.get("roster", [])
-        text = (
-            f"📋 **{lecture['title']}** 최종 명단 ({len(roster)}명)\n"
-            f"{_date(lecture.get('lectureDate'))} {_time(lecture.get('lectureTime'))} · "
-            f"{lecture.get('location') or '-'}\n"
-            f"{self._roster_block(roster)}"
+        embed = self._base_embed(
+            "📋최종 명단",
+            f"**{lecture['title']}** 강연 신청이 마감됐습니다. 최종 신청자는 **{len(roster)}명**입니다.",
         )
-        await self._send_teacher(text)
+        self._add_lecture_summary(embed, lecture)
+        embeds = self._with_roster(embed, roster)
+
+        await self._send_teacher(embed=embeds[0])
+        for extra in embeds[1:]:
+            await self._send_teacher(embed=extra)
 
     async def lecture_reminder(self, event):
         lecture = event["lecture"]
         roster = event.get("roster", [])
         channel = await self._channel(self.public_channel_id)
 
-        mentions = self._member_mentions(channel.guild, roster)
-        speaker = (lecture.get("speakers") or [{}])[0]
-        header = (
-            "# 릴레이스터디 안내\n"
-            f"{' '.join(mentions)}\n\n"
-            f"{speaker.get('studentNumber', '')} {speaker.get('name', '')} - {lecture['title']}이\n"
-            f"{_time(lecture.get('lectureTime'))}분에 시작됩니다\n\n"
-            f"신청한 청취자들은 {lecture.get('location') or '-'}으로 와주시길 바랍니다."
+        embed = self._base_embed(
+            "⏰릴레이 스터디가 곧 시작돼요!",
+            f"**{lecture['title']}** 강연이 **{_time(lecture.get('lectureTime'))}**에 시작됩니다.\n"
+            f"신청한 청취자들은 **{lecture.get('location') or '-'}**(으)로 와주시길 바랍니다.",
         )
-        body = self._roster_block(roster)
+        self._add_lecture_summary(embed, lecture)
+        embeds = self._with_roster(embed, roster)
 
-        # 디스코드 메시지는 2000자 제한이라, 넘으면 명단을 따로 보낸다.
-        if len(header) + len(body) + 2 <= 2000:
-            await channel.send(f"{header}\n\n{body}", allowed_mentions=self._allowed())
-        else:
-            await channel.send(header, allowed_mentions=self._allowed())
-            await channel.send(body)
+        # 멘션은 카드 안에 넣으면 알림이 안 가서 카드 위(content)에 멘션만 둔다.
+        # 신청자가 많아 2000자를 넘으면 멘션을 여러 메시지로 나눠 보낸다.
+        mentions = self._member_mentions(channel.guild, roster)
+        chunks = _chunk_lines(mentions, CONTENT_LIMIT, sep=" ") or [None]
+        first = chunks[0]
+
+        await channel.send(content=first, embed=embeds[0], allowed_mentions=self._allowed())
+        for extra in embeds[1:]:
+            await channel.send(embed=extra)
+        for chunk in chunks[1:]:
+            await channel.send(content=chunk, allowed_mentions=self._allowed())
 
     async def notice_created(self, event):
         notice = event["notice"]
-        embed = discord.Embed(
-            title=f"📢 {notice['title']}",
-            description=notice.get("content", ""),
-            color=COLOR,
-            timestamp=discord.utils.utcnow(),
-        )
-        embed.set_footer(text=FOOTER)
-        content = " ".join(f"<@&{role_id}>" for role_id in self.grade_role_ids.values())
-        await self._send(self.public_channel_id, content=content or None, embed=embed)
+        embed = self._base_embed(f"📢 {notice['title']}", notice.get("content", ""))
+        mentions = " ".join(f"<@&{role_id}>" for role_id in self.grade_role_ids.values())
+        content = mentions or None
+        await self._send(self.public_channel_id, content=content, embed=embed)
 
     # ---------- 소감 자동화 ----------
 
     async def lecture_ended(self, event):
-        """강의가 끝나면 연사에게 소감 요청 DM을 보내고, 답장을 기다리는 목록에 올린다."""
+        """강의가 끝나면 연사에게 소감 요청 DM을 보내고, 답장을 기다리는 목록에 올린다.
+
+        - 학생 연사: 서버 닉네임 '학번 이름'으로 찾는다.
+        - 선생님 연사: 학번이 없고, 서버 닉네임 '이름T'로 찾는다.
+        - 졸업생 연사: 학번도 없고 '이름T'로도 안 잡히면 졸업생으로 보고,
+          디스코드로 추적할 수 없으니 수미쌤께 직접 부탁드린다.
+        """
         lecture = event["lecture"]
         channel = await self._channel(self.public_channel_id)
-        members = self._members_by_student_number(channel.guild)
+        guild = channel.guild
+        students = self._members_by_student_number(guild)
 
         pending = self._load_pending()
-        not_found = []
+        not_found = []   # 학번은 있는데 디스코드에서 못 찾은 학생
+        graduates = []   # 학번이 없고 선생님 닉네임으로도 못 찾은 연사
         for speaker in lecture.get("speakers", []):
-            member = members.get(speaker.get("studentNumber"))
+            if speaker.get("studentNumber"):
+                member = students.get(speaker["studentNumber"])
+                label = _person(speaker)
+            else:
+                member = self._find_teacher(guild, speaker.get("name", ""))
+                label = f"{speaker.get('name', '')}T"
+
             if member is None:
-                not_found.append(f"{speaker.get('studentNumber', '')} {speaker.get('name', '')}")
+                (not_found if speaker.get("studentNumber") else graduates).append(_person(speaker))
                 continue
 
-            await member.send(
-                f"🎤 **{lecture['title']}** 수고하셨습니다!\n"
-                "아래 버튼을 눌러 강연 소감을 남겨 주시면 담당 선생님께 전달됩니다.",
-                view=reflection_view(lecture["id"]),
+            embed = self._base_embed(
+                None,
+                f"**{lecture['title']}** 강연 소감을 남겨 주세요.\n"
+                "아래 버튼을 눌러 작성해 주시면 담당 선생님께 전달됩니다.",
             )
+            embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
+            embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
+            embed.add_field(name="장소", value=lecture.get("location") or "-")
+            await member.send(embed=embed, view=reflection_view(lecture["id"]))
+
             pending.setdefault(str(member.id), []).append({
                 "lectureId": lecture.get("id"),
                 "title": lecture["title"],
-                "speaker": f"{speaker.get('studentNumber', '')} {speaker.get('name', '')}",
+                "speaker": label,
             })
         self._save_pending(pending)
 
         if not_found:
             # 서버 닉네임이 '학번 이름'이 아니라 못 찾은 연사는 선생님께 알려서 직접 받도록 한다.
-            await self._send_teacher(
-                f"⚠️ **{lecture['title']}** 연사 중 디스코드에서 찾지 못해 소감 요청에 실패했습니다. "
-                + ", ".join(not_found)
+            embed = self._base_embed(
+                None,
+                f"**{lecture['title']}** 연사 중 디스코드에서 찾지 못한 사람이 있어 소감 요청을 보내지 못했습니다.\n"
+                "서버 닉네임이 '학번 이름' 형식인지 확인해 주시거나, 직접 소감을 부탁드립니다.",
             )
+            embed.add_field(name="찾지 못한 연사", value=", ".join(not_found)[:FIELD_VALUE_LIMIT], inline=False)
+            await self._send_teacher(embed=embed)
+
+        if graduates:
+            embed = self._base_embed(
+                None,
+                "졸업생은 추적이 불가능해 소감 요청을 보내지 못했습니다. 직접 연락 부탁드립니다.",
+            )
+            embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
+            embed.add_field(name="졸업생 연사", value=", ".join(graduates)[:FIELD_VALUE_LIMIT], inline=False)
+            await self._send_teacher(embed=embed)
 
     def find_pending(self, user_id, lecture_id):
         """이 연사가 이 강의의 소감을 아직 안 냈으면 요청 정보를, 아니면 None."""
@@ -194,7 +261,10 @@ class Notifier:
         if request is None:
             return False
 
-        await self._send_teacher(f"📝 **{request['title']}** 연사 소감 ({request['speaker']})\n{content}")
+        embed = self._base_embed("📝연사 소감", content)
+        embed.add_field(name="강연 제목", value=request["title"], inline=False)
+        embed.add_field(name="연사", value=request["speaker"] or "-")
+        await self._send_teacher(embed=embed)
 
         waiting.remove(request)
         if not waiting:
@@ -215,17 +285,24 @@ class Notifier:
         with open(REFLECTION_STORE, "w", encoding="utf-8") as f:
             json.dump(pending, f, ensure_ascii=False, indent=2)
 
-    async def _send_teacher(self, text):
+    async def _send_teacher(self, content=None, embed=None):
         if not self.teacher_user_id:
             raise ValueError("TEACHER_DISCORD_ID가 설정되지 않았습니다.")
         teacher = await self.bot.fetch_user(self.teacher_user_id)
-        await teacher.send(text)
+        await teacher.send(content=content, embed=embed)
 
     # ---------- 공통 ----------
 
-    def _lecture_embed(self, lecture, title, description=None, link_label="강연 신청하러 가기"):
+    @staticmethod
+    def _base_embed(title, description=None):
+        """모든 카드의 공통 양식: 노란 테두리 + 푸터 + 보낸 시각."""
         embed = discord.Embed(title=title, description=description, color=COLOR,
                               timestamp=discord.utils.utcnow())
+        embed.set_footer(text=FOOTER)
+        return embed
+
+    def _lecture_embed(self, lecture, title, description=None, link_label="강연 신청하러 가기"):
+        embed = self._base_embed(title, description)
         speakers = ", ".join(s["name"] for s in lecture.get("speakers", [])) or "-"
         target_grades = lecture.get("targetGrades") or []
         target = f"{', '.join(map(str, target_grades))}학년" if target_grades else "전체"
@@ -240,13 +317,42 @@ class Notifier:
             label = "신청서 링크" if link_label.startswith("신청서") else "신청 링크"
             embed.add_field(name=label, value=f"👉[{link_label}]({self.front_url}/lectures/{lecture['id']})",
                             inline=False)
-        embed.set_footer(text=FOOTER)
         return embed
+
+    @staticmethod
+    def _add_lecture_summary(embed, lecture):
+        """리마인더·최종 명단 카드에 들어가는 강연 정보 (연사자 / 장소 / 강연 일시)."""
+        speakers = ", ".join(_person(s) for s in lecture.get("speakers", [])) or "-"
+        embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
+        embed.add_field(name="연사자", value=speakers[:FIELD_VALUE_LIMIT])
+        embed.add_field(name="장소", value=lecture.get("location") or "-")
+        embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
+
+    def _with_roster(self, embed, roster):
+        """명단을 카드 필드로 넣는다. 길면 필드를 나누고, 카드 하나에 다 안 들어가면 이어지는 카드를 만든다."""
+        title = f"신청자 명단 ({len(roster)}명)"
+        if not roster:
+            embed.add_field(name=title, value="(신청자 없음)", inline=False)
+            return [embed]
+
+        lines = [f"{i}. {_person(s)}" for i, s in enumerate(roster, start=1)]
+        fence = len("```\n\n```")
+        fields = ["```\n" + chunk + "\n```" for chunk in _chunk_lines(lines, FIELD_VALUE_LIMIT - fence)]
+
+        embeds, current, used = [embed], embed, 0
+        for i, value in enumerate(fields):
+            if used and used + len(value) > ROSTER_PER_EMBED:
+                current = self._base_embed(f"{title} (이어서)")
+                embeds.append(current)
+                used = 0
+            current.add_field(name=title if i == 0 else "​", value=value, inline=False)
+            used += len(value)
+        return embeds
 
     def _grade_mentions(self, lecture):
         grades = lecture.get("targetGrades") or list(self.grade_role_ids.keys())
         mentions = [f"<@&{self.grade_role_ids[g]}>" for g in grades if g in self.grade_role_ids]
-        return " ".join(mentions) or None
+        return " ".join(mentions)
 
     @staticmethod
     def _members_by_student_number(guild):
@@ -258,17 +364,21 @@ class Notifier:
                 by_student_number[parts[0]] = member
         return by_student_number
 
+    @staticmethod
+    def _find_teacher(guild, name):
+        """선생님은 서버 닉네임이 '이름T' 형식이다. (띄어쓰기·소문자 t도 허용)"""
+        if not name:
+            return None
+        targets = {f"{name}T", f"{name}t"}
+        for member in guild.members:
+            if member.display_name.replace(" ", "") in targets:
+                return member
+        return None
+
     def _member_mentions(self, guild, roster):
         """학번으로 신청자를 찾아 멘션한다. 못 찾은 사람은 명단에만 남는다."""
         members = self._members_by_student_number(guild)
         return [members[s["studentNumber"]].mention for s in roster if s.get("studentNumber") in members]
-
-    @staticmethod
-    def _roster_block(roster):
-        if not roster:
-            return "```\n(신청자 없음)\n```"
-        lines = [f"{i}. {s.get('studentNumber', '')} {s.get('name', '')}" for i, s in enumerate(roster, start=1)]
-        return "```\n" + "\n".join(lines) + "\n```"
 
     @staticmethod
     def _allowed():
