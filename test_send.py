@@ -73,6 +73,9 @@ SAMPLES = {
     "LECTURE_SUBMITTED": {"type": "LECTURE_SUBMITTED", "lecture": LECTURE},
     "APPROVAL_REMINDER": {"type": "APPROVAL_REMINDER", "lectures": [LECTURE, PENDING_LECTURE]},
     "LECTURE_APPROVED": {"type": "LECTURE_APPROVED", "lecture": LECTURE},
+    # 사설 강연: 2학년만 태그된다. 대상 학년이 비면 태그 없이 오는지는 PRIVATE_NO_TAG로 확인
+    "PRIVATE_LECTURE_OPENED": {"type": "PRIVATE_LECTURE_OPENED",
+                               "lecture": {**LECTURE, "id": 3, "title": "사설: 알고리즘 같이 풀기", "targetGrades": [2]}},
     "LECTURE_NOT_OPENED": {"type": "LECTURE_NOT_OPENED", "lecture": NOT_OPENED_LECTURE},
     "APPLICATION_OPENED": {"type": "APPLICATION_OPENED", "lecture": LECTURE},
     "LECTURE_CONFIRMED": {"type": "LECTURE_CONFIRMED", "lecture": LECTURE},
@@ -92,6 +95,13 @@ SAMPLES = {
 
 # all에는 안 들어가는 추가 테스트
 EXTRA = {
+    # 라이브 전용 강연: 모든 카드의 장소 칸이 '라이브'로 나오는지 확인
+    "LIVE_ONLY": {"type": "LECTURE_REMINDER", "roster": ROSTER, "enrolledCount": 3,
+                  "lecture": {**{k: v for k, v in LECTURE.items() if k != "location"}, "liveOnly": True}},
+    # 장소가 없는 일반 강연: 장소 칸이 빠지는지 확인
+    "NO_LOCATION": {"type": "LECTURE_APPROVED", "lecture": {k: v for k, v in LECTURE.items() if k != "location"}},
+    "PRIVATE_NO_TAG": {"type": "PRIVATE_LECTURE_OPENED",
+                       "lecture": {**LECTURE, "id": 3, "title": "사설: 알고리즘 같이 풀기", "targetGrades": []}},
     # 신청자 150명: 명단 칸이 나눠지고 '(이어서)' 카드가 따로 오는지 확인 (가짜 학번이라 멘션은 안 감)
     "LONG_ROSTER": {"type": "LECTURE_REMINDER", "lecture": LECTURE,
                     "roster": [{"studentNumber": f"9{i:03d}", "name": f"테스트{i}"} for i in range(1, 151)]},

@@ -14,6 +14,7 @@ FOOTER = "GSM 릴스 봇"
 LECTURE_SUBMITTED = "LECTURE_SUBMITTED"    # 월~수 강연 개설(접수)        → 학생회 채널
 APPROVAL_REMINDER = "APPROVAL_REMINDER"    # 목 12:00~16:20 매시간         → 학생회 채널(미승인 강연 목록)
 LECTURE_APPROVED = "LECTURE_APPROVED"      # 학생회 승인                   → 공개 채널 + 학년 역할
+PRIVATE_LECTURE_OPENED = "PRIVATE_LECTURE_OPENED"  # 사설 강연 개설(승인 없음) → 공개 채널 + 대상 학년만 (비면 태그 없음)
 LECTURE_NOT_OPENED = "LECTURE_NOT_OPENED"  # 목 16:20 승인 마감, 미승인    → 연사 DM
 APPLICATION_OPENED = "APPLICATION_OPENED"  # 목 16:20 1차 신청 시작        → 공개 채널 + 학년 역할 (여러 강연이 한꺼번에 옴)
 LECTURE_CONFIRMED = "LECTURE_CONFIRMED"    # 10명 도달(개설 확정)          → 공개 채널
@@ -65,6 +66,19 @@ def _lecture_datetime(lecture):
     return f"{date} {_time(time)}" if time else date
 
 
+def _location(lecture):
+    """장소 칸에 쓸 값: 라이브 전용이면 '라이브', 장소가 있으면 장소, 둘 다 아니면 None(칸을 뺀다)."""
+    if lecture.get("liveOnly"):
+        return "라이브"
+    return lecture.get("location") or None
+
+
+def _add_location(embed, lecture):
+    location = _location(lecture)
+    if location:
+        embed.add_field(name="장소", value=location)
+
+
 def _person(person):
     """학번이 있으면 '학번 이름', 없으면(선생님·졸업생) '이름'만."""
     student_number = person.get("studentNumber")
@@ -101,6 +115,7 @@ class Notifier:
             LECTURE_SUBMITTED: self.lecture_submitted,
             APPROVAL_REMINDER: self.approval_reminder,
             LECTURE_APPROVED: self.lecture_approved,
+            PRIVATE_LECTURE_OPENED: self.private_lecture_opened,
             LECTURE_NOT_OPENED: self.lecture_not_opened,
             APPLICATION_OPENED: self.application_opened,
             LECTURE_CONFIRMED: self.lecture_confirmed,
@@ -167,7 +182,7 @@ class Notifier:
         roster = event.get("roster", [])
         channel = await self._channel(self.public_channel_id)
 
-        location = lecture.get("location")
+        location = None if lecture.get("liveOnly") else lecture.get("location")  # 라이브는 모일 장소 안내를 뺀다
         count = self._enrolled_count(event)
         lines = [f"**{lecture['title']}** 강연이 **{_time(lecture.get('lectureTime'))}**에 시작됩니다."]
         if location:
@@ -196,6 +211,18 @@ class Notifier:
         embed = self._base_embed(f"📢 {notice['title']}", notice.get("content", ""))
         mentions = " ".join(f"<@&{role_id}>" for role_id in self.grade_role_ids.values())
         content = mentions or None
+        await self._send(self.public_channel_id, content=content, embed=embed)
+
+    async def private_lecture_opened(self, event):
+        """학생이 학생회 승인 없이 사설 강연을 열면 공개 채널에 알린다."""
+        lecture = event["lecture"]
+        embed = self._base_embed("🎤사설 강연이 개설되었어요")
+        self._add_lecture_summary(embed, lecture)
+        if self.front_url and lecture.get("id"):
+            embed.add_field(name="강연 링크", value=f"👉[강연 보러 가기]({self.front_url}/lectures/{lecture['id']})",
+                            inline=False)
+        # 다른 이벤트와 달리 targetGrades가 비어 있으면 전 학년이 아니라 태그 없이 보낸다.
+        content = self._grade_mentions(lecture, all_if_empty=False) or None
         await self._send(self.public_channel_id, content=content, embed=embed)
 
     # ---------- 주간 일정 (승인 마감 · 추가 모집) ----------
@@ -319,7 +346,7 @@ class Notifier:
                 "아래 버튼을 눌러 작성해 주시면 담당 선생님께 전달됩니다.",
             )
             embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
-            embed.add_field(name="장소", value=lecture.get("location") or "-")
+            _add_location(embed, lecture)
             await member.send(embed=embed, view=reflection_view(lecture["id"]))
 
             pending.setdefault(str(member.id), []).append({
@@ -413,7 +440,7 @@ class Notifier:
         embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
         embed.add_field(name="연사자", value=speakers)
         embed.add_field(name="대상자", value=target)
-        embed.add_field(name="장소", value=lecture.get("location") or "-")
+        _add_location(embed, lecture)
         embed.add_field(name="강연 일시", value=_date(lecture.get("lectureDate")))
         embed.add_field(name="신청 마감", value=deadline or _datetime(lecture.get("applicationDeadline")))
         if self.front_url and lecture.get("id"):
@@ -428,7 +455,7 @@ class Notifier:
         speakers = ", ".join(_person(s) for s in lecture.get("speakers", [])) or "-"
         embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
         embed.add_field(name="연사자", value=speakers[:FIELD_VALUE_LIMIT])
-        embed.add_field(name="장소", value=lecture.get("location") or "-")
+        _add_location(embed, lecture)
         embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
 
     def _with_roster(self, embed, roster):
@@ -452,8 +479,9 @@ class Notifier:
             used += len(value)
         return embeds
 
-    def _grade_mentions(self, lecture):
-        grades = lecture.get("targetGrades") or list(self.grade_role_ids.keys())
+    def _grade_mentions(self, lecture, all_if_empty=True):
+        """대상 학년 역할 멘션. targetGrades가 비면 all_if_empty에 따라 전 학년 또는 멘션 없음."""
+        grades = lecture.get("targetGrades") or (list(self.grade_role_ids.keys()) if all_if_empty else [])
         mentions = [f"<@&{self.grade_role_ids[g]}>" for g in grades if g in self.grade_role_ids]
         return " ".join(mentions)
 
