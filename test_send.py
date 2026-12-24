@@ -2,13 +2,15 @@
 
 사용법 (봇을 먼저 켜 둔 상태에서):
     python test_send.py LECTURE_APPROVED
-    python test_send.py all
+    python test_send.py all           # 모든 이벤트 (주간 일정 순서대로)
     python test_send.py LONG_ROSTER   # 명단이 길 때 카드가 나눠지는지 확인
 
 LECTURE_ENDED 하나로 아래 메시지가 전부 온다.
     - 1213 이다원  → 소감 요청 DM (버튼 눌러 제출하면 수미쌤께 '연사 소감' 카드)
     - 9999 없는학생 → 수미쌤께 '찾지 못한 연사' 카드
     - 박졸업(학번 없음) → 수미쌤께 '선생님·졸업생' 카드
+
+LECTURE_NOT_OPENED도 1213 이다원에게 DM이 가고, 9999 없는학생은 학생회 채널에 '찾지 못한 연사' 카드가 온다.
 """
 import json
 import os
@@ -42,19 +44,47 @@ ENDED_LECTURE = {
         {"name": "박졸업"},
     ],
 }
+# 목요일 승인 마감 전 미승인 강연 목록용
+PENDING_LECTURE = {
+    **LECTURE,
+    "id": 2,
+    "title": "백엔드 입문: Spring 한 시간 만에 맛보기",
+    "speakers": [{"name": "김선생"}],
+}
+# 미개설 안내용: 찾는 연사 + 못 찾는 연사
+NOT_OPENED_LECTURE = {
+    **PENDING_LECTURE,
+    "speakers": [{"name": "이다원", "studentNumber": "1213"}, {"name": "없는학생", "studentNumber": "9999"}],
+}
 ROSTER = [
     {"studentNumber": "1101", "name": "강민우"},
     {"studentNumber": "1102", "name": "곽민서"},
     {"studentNumber": "2103", "name": "김동현"},
 ]
+# 최종 명단용: 1차에서 1102 곽민서가 빠지고 2명이 추가된 상황
+FINAL_ROSTER = [
+    {"studentNumber": "1101", "name": "강민우"},
+    {"studentNumber": "2103", "name": "김동현"},
+    {"studentNumber": "3105", "name": "박서연"},
+    {"name": "이졸업"},
+]
 
 SAMPLES = {
     "LECTURE_SUBMITTED": {"type": "LECTURE_SUBMITTED", "lecture": LECTURE},
+    "APPROVAL_REMINDER": {"type": "APPROVAL_REMINDER", "lectures": [LECTURE, PENDING_LECTURE]},
     "LECTURE_APPROVED": {"type": "LECTURE_APPROVED", "lecture": LECTURE},
+    "LECTURE_NOT_OPENED": {"type": "LECTURE_NOT_OPENED", "lecture": NOT_OPENED_LECTURE},
     "APPLICATION_OPENED": {"type": "APPLICATION_OPENED", "lecture": LECTURE},
     "LECTURE_CONFIRMED": {"type": "LECTURE_CONFIRMED", "lecture": LECTURE},
     "APPLICATION_CLOSED": {"type": "APPLICATION_CLOSED", "lecture": LECTURE, "roster": ROSTER},
-    "LECTURE_REMINDER": {"type": "LECTURE_REMINDER", "lecture": LECTURE, "roster": ROSTER},
+    "ADDITIONAL_RECRUITMENT_OPENED": {"type": "ADDITIONAL_RECRUITMENT_OPENED", "lecture": LECTURE,
+                                      "enrolledCount": 3},
+    "ADDITIONAL_RECRUITMENT_CLOSED": {"type": "ADDITIONAL_RECRUITMENT_CLOSED", "lecture": LECTURE,
+                                      "roster": FINAL_ROSTER,
+                                      "added": [{"studentNumber": "3105", "name": "박서연"}, {"name": "이졸업"}],
+                                      "removed": [{"studentNumber": "1102", "name": "곽민서"}]},
+    "LECTURE_REMINDER": {"type": "LECTURE_REMINDER", "lecture": LECTURE, "roster": FINAL_ROSTER,
+                         "enrolledCount": 4},
     "NOTICE_CREATED": {"type": "NOTICE_CREATED",
                        "notice": {"title": "테스트 공지", "content": "공지 내용이 이렇게 보입니다."}},
     # 연사 학번을 내 서버 닉네임 학번으로 바꾸면 소감 요청 DM이 나에게 온다.

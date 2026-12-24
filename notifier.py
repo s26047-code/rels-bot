@@ -10,14 +10,23 @@ COLOR = 0xF5C542
 FOOTER = "GSM 릴스 봇"
 
 # 백엔드가 보내는 이벤트 종류
-LECTURE_SUBMITTED = "LECTURE_SUBMITTED"    # 강의 개설(접수)       → 학생회 채널
-LECTURE_APPROVED = "LECTURE_APPROVED"      # 학생회 승인           → 공개 채널 + 학년 역할
-APPLICATION_OPENED = "APPLICATION_OPENED"  # 신청 시작 시각 도달   → 공개 채널 + 학년 역할
-LECTURE_CONFIRMED = "LECTURE_CONFIRMED"    # 10명 도달(개설 확정)  → 공개 채널
-APPLICATION_CLOSED = "APPLICATION_CLOSED"  # 신청 최종 마감        → 담당 선생님 DM(명단)
-LECTURE_REMINDER = "LECTURE_REMINDER"      # 강의 시작 N분 전      → 공개 채널 + 신청자 태그
-NOTICE_CREATED = "NOTICE_CREATED"          # 공지 등록             → 공개 채널 + 학년 역할
-LECTURE_ENDED = "LECTURE_ENDED"            # 강의 종료             → 연사 DM(소감 요청), 답장은 선생님께 전달
+# 이름은 백엔드 enum DiscordEventType과 같아야 한다. (시각은 모두 KST)
+LECTURE_SUBMITTED = "LECTURE_SUBMITTED"    # 월~수 강연 개설(접수)        → 학생회 채널
+APPROVAL_REMINDER = "APPROVAL_REMINDER"    # 목 12:00~16:20 매시간         → 학생회 채널(미승인 강연 목록)
+LECTURE_APPROVED = "LECTURE_APPROVED"      # 학생회 승인                   → 공개 채널 + 학년 역할
+LECTURE_NOT_OPENED = "LECTURE_NOT_OPENED"  # 목 16:20 승인 마감, 미승인    → 연사 DM
+APPLICATION_OPENED = "APPLICATION_OPENED"  # 목 16:20 1차 신청 시작        → 공개 채널 + 학년 역할 (여러 강연이 한꺼번에 옴)
+LECTURE_CONFIRMED = "LECTURE_CONFIRMED"    # 10명 도달(개설 확정)          → 공개 채널
+APPLICATION_CLOSED = "APPLICATION_CLOSED"  # 금 16:20 1차 마감             → 담당 선생님 DM(1차 명단)
+ADDITIONAL_RECRUITMENT_OPENED = "ADDITIONAL_RECRUITMENT_OPENED"  # 월 16:20 1차 인원 + 추가 모집 → 공개 채널 + 학년 역할
+ADDITIONAL_RECRUITMENT_CLOSED = "ADDITIONAL_RECRUITMENT_CLOSED"  # 화 17:30 추가 모집 마감      → 담당 선생님 DM(최종 명단)
+LECTURE_REMINDER = "LECTURE_REMINDER"      # 화 19:00 장소·최종 인원 공지  → 공개 채널 + 신청자 태그
+NOTICE_CREATED = "NOTICE_CREATED"          # 공지 등록                     → 공개 채널 + 학년 역할
+LECTURE_ENDED = "LECTURE_ENDED"            # 강의 종료                     → 연사 DM(소감 요청), 답장은 선생님께 전달
+
+# 주간 일정 안내 문구 (KST)
+APPROVAL_DEADLINE = "목요일 16:20"
+ADDITIONAL_DEADLINE = "화요일 17:30"
 
 # 소감 답장을 기다리는 연사 목록을 저장하는 파일 (봇을 재시작해도 유지되게)
 REFLECTION_STORE = os.getenv("REFLECTION_STORE", "pending_reflections.json")
@@ -90,10 +99,14 @@ class Notifier:
 
         self.handlers = {
             LECTURE_SUBMITTED: self.lecture_submitted,
+            APPROVAL_REMINDER: self.approval_reminder,
             LECTURE_APPROVED: self.lecture_approved,
+            LECTURE_NOT_OPENED: self.lecture_not_opened,
             APPLICATION_OPENED: self.application_opened,
             LECTURE_CONFIRMED: self.lecture_confirmed,
             APPLICATION_CLOSED: self.application_closed,
+            ADDITIONAL_RECRUITMENT_OPENED: self.additional_recruitment_opened,
+            ADDITIONAL_RECRUITMENT_CLOSED: self.additional_recruitment_closed,
             LECTURE_REMINDER: self.lecture_reminder,
             NOTICE_CREATED: self.notice_created,
             LECTURE_ENDED: self.lecture_ended,
@@ -139,7 +152,7 @@ class Notifier:
         lecture = event["lecture"]
         roster = event.get("roster", [])
         embed = self._base_embed(
-            "📋최종 명단",
+            "📋1차 명단",
             f"**{lecture['title']}** 강연 신청이 마감됐습니다. 최종 신청자는 **{len(roster)}명**입니다.",
         )
         self._add_lecture_summary(embed, lecture)
@@ -154,13 +167,17 @@ class Notifier:
         roster = event.get("roster", [])
         channel = await self._channel(self.public_channel_id)
 
-        embed = self._base_embed(
-            "⏰릴레이 스터디가 곧 시작돼요!",
-            f"**{lecture['title']}** 강연이 **{_time(lecture.get('lectureTime'))}**에 시작됩니다.\n"
-            f"신청한 청취자들은 **{lecture.get('location') or '-'}**(으)로 와주시길 바랍니다.",
-        )
+        location = lecture.get("location")
+        count = self._enrolled_count(event)
+        lines = [f"**{lecture['title']}** 강연이 **{_time(lecture.get('lectureTime'))}**에 시작됩니다."]
+        if location:
+            lines.append(f"신청한 청취자들은 **{location}**(으)로 와주시길 바랍니다.")
+
+        embed = self._base_embed("⏰릴레이 스터디가 곧 시작돼요!", "\n".join(lines))
         self._add_lecture_summary(embed, lecture)
-        embeds = self._with_roster(embed, roster)
+        if count is not None:
+            embed.add_field(name="최종 인원", value=f"{count}명")
+        embeds = self._with_roster(embed, roster) if "roster" in event else [embed]
 
         # 멘션은 카드 안에 넣으면 알림이 안 가서 카드 위(content)에 멘션만 둔다.
         # 신청자가 많아 2000자를 넘으면 멘션을 여러 메시지로 나눠 보낸다.
@@ -181,6 +198,101 @@ class Notifier:
         content = mentions or None
         await self._send(self.public_channel_id, content=content, embed=embed)
 
+    # ---------- 주간 일정 (승인 마감 · 추가 모집) ----------
+
+    async def approval_reminder(self, event):
+        """목 12:00~16:20 매시간: 아직 승인/거절 안 된 강연을 학생회 채널에 다시 알린다."""
+        lectures = event.get("lectures") or []
+        if not lectures:
+            return  # 미승인 강연이 없으면 보내지 않는다.
+
+        embed = self._base_embed(
+            "⏳승인 대기 중인 강연이 있어요",
+            f"**{APPROVAL_DEADLINE}**까지 승인 또는 거절해 주세요.\n"
+            "그때까지 처리되지 않은 강연은 이번 주에 개설되지 않습니다.",
+        )
+        lines = []
+        for i, lecture in enumerate(lectures, start=1):
+            speakers = ", ".join(_person(s) for s in lecture.get("speakers", []))
+            line = f"{i}. {self._lecture_link(lecture)}"
+            if speakers:
+                line += f" · {speakers}"
+            lines.append(line)
+        for j, chunk in enumerate(_chunk_lines(lines, FIELD_VALUE_LIMIT)):
+            embed.add_field(name=f"승인 대기 강연 ({len(lectures)}개)" if j == 0 else "\u200b",
+                            value=chunk, inline=False)
+        await self._send(self.council_channel_id, embed=embed)
+
+    async def lecture_not_opened(self, event):
+        """목 16:20까지 승인되지 않은 강연의 연사에게 이번 주 미개설을 알린다."""
+        lecture = event["lecture"]
+        channel = await self._channel(self.public_channel_id)
+        guild = channel.guild
+
+        embed = self._base_embed(
+            lecture["title"][:TITLE_LIMIT],
+            f"{APPROVAL_DEADLINE}까지 승인되지 않아 이번 주에는 강연이 개설되지 않았어요.\n"
+            "다음 주 월~수에 다시 개설 신청할 수 있어요.",
+        )
+        not_found = []
+        for speaker in lecture.get("speakers", []):
+            member = self._find_speaker(guild, speaker)
+            if member is None:
+                not_found.append(_person(speaker))
+                continue
+            await member.send(embed=embed)
+
+        if not_found:
+            # DM을 못 보낸 연사는 학생회 채널에 알려서 직접 연락하도록 한다.
+            notice = self._base_embed(
+                lecture["title"][:TITLE_LIMIT],
+                "디스코드에서 연사를 찾지 못해 미개설 안내를 보내지 못했습니다. 직접 연락 부탁드립니다.",
+            )
+            notice.add_field(name="찾지 못한 연사", value=", ".join(not_found)[:FIELD_VALUE_LIMIT], inline=False)
+            await self._send(self.council_channel_id, embed=notice)
+
+    async def additional_recruitment_opened(self, event):
+        """월 16:20: 1차 인원을 공지하고 추가 모집을 연다."""
+        lecture = event["lecture"]
+        count = self._enrolled_count(event)
+        lines = []
+        if count is not None:
+            lines.append(f"**{lecture['title']}** 강연 1차 신청 인원은 **{count}명**이에요.")
+        lines.append(f"추가 모집을 시작합니다! 마감은 **{ADDITIONAL_DEADLINE}**이에요.")
+
+        embed = self._lecture_embed(lecture, "📣추가 모집이 시작됐어요!", description="\n".join(lines),
+                                    deadline=ADDITIONAL_DEADLINE, count=count)
+        content = self._grade_mentions(lecture) or None
+        await self._send(self.public_channel_id, content=content, embed=embed)
+
+    async def additional_recruitment_closed(self, event):
+        """화 17:30: 추가 모집 마감, 담당 선생님께 최종 명단(+ 추가된 인원, 빠진 인원)을 보낸다."""
+        lecture = event["lecture"]
+        roster = event.get("roster", [])
+        description = f"**{lecture['title']}** 강연 추가 모집이 마감됐습니다. 최종 신청자는 **{len(roster)}명**입니다."
+        changes = []
+        if "added" in event:
+            changes.append(f"추가 {len(event['added'])}명")
+        if "removed" in event:
+            changes.append(f"빠짐 {len(event['removed'])}명")
+        if changes:
+            description += f"\n({' · '.join(changes)})"
+
+        embed = self._base_embed("📋최종 명단", description)
+        self._add_lecture_summary(embed, lecture)
+        embeds = self._with_roster(embed, roster)  # 최종 명단
+        last = embeds[-1]
+        if "added" in event:
+            last.add_field(name=f"추가된 인원 ({len(event['added'])}명)",
+                           value=self._people_value(event["added"]), inline=False)
+        if "removed" in event:
+            last.add_field(name=f"빠진 인원 ({len(event['removed'])}명)",
+                           value=self._people_value(event["removed"]), inline=False)
+
+        await self._send_teacher(embed=embeds[0])
+        for extra in embeds[1:]:
+            await self._send_teacher(embed=extra)
+
     # ---------- 소감 자동화 ----------
 
     async def lecture_ended(self, event):
@@ -194,18 +306,13 @@ class Notifier:
         lecture = event["lecture"]
         channel = await self._channel(self.public_channel_id)
         guild = channel.guild
-        students = self._members_by_student_number(guild)
 
         pending = self._load_pending()
         not_found = []   # 학번은 있는데 디스코드에서 못 찾은 학생
         graduates = []   # 학번이 없고 선생님 닉네임으로도 못 찾은 연사
         for speaker in lecture.get("speakers", []):
-            if speaker.get("studentNumber"):
-                member = students.get(speaker["studentNumber"])
-                label = _person(speaker)
-            else:
-                member = self._find_teacher(guild, speaker.get("name", ""))
-                label = f"{speaker.get('name', '')}T"
+            member = self._find_speaker(guild, speaker)
+            label = _person(speaker) if speaker.get("studentNumber") else f"{speaker.get('name', '')}T"
 
             if member is None:
                 (not_found if speaker.get("studentNumber") else graduates).append(_person(speaker))
@@ -300,7 +407,9 @@ class Notifier:
         embed.set_footer(text=FOOTER)
         return embed
 
-    def _lecture_embed(self, lecture, title, description=None, link_label="강연 신청하러 가기"):
+    def _lecture_embed(self, lecture, title, description=None, link_label="강연 신청하러 가기",
+                       deadline=None, count=None):
+        """강연 안내 카드. deadline을 주면 '신청 마감' 칸을 그 문구로, count를 주면 '신청 인원' 칸을 넣는다."""
         embed = self._base_embed(title, description)
         speakers = ", ".join(s["name"] for s in lecture.get("speakers", [])) or "-"
         target_grades = lecture.get("targetGrades") or []
@@ -311,7 +420,9 @@ class Notifier:
         embed.add_field(name="대상자", value=target)
         embed.add_field(name="장소", value=lecture.get("location") or "-")
         embed.add_field(name="강연 일시", value=_date(lecture.get("lectureDate")))
-        embed.add_field(name="신청 마감", value=_datetime(lecture.get("applicationDeadline")))
+        embed.add_field(name="신청 마감", value=deadline or _datetime(lecture.get("applicationDeadline")))
+        if count is not None:
+            embed.add_field(name="1차 신청 인원", value=f"{count}명")
         if self.front_url and lecture.get("id"):
             label = "신청서 링크" if link_label.startswith("신청서") else "신청 링크"
             embed.add_field(name=label, value=f"👉[{link_label}]({self.front_url}/lectures/{lecture['id']})",
@@ -352,6 +463,33 @@ class Notifier:
         grades = lecture.get("targetGrades") or list(self.grade_role_ids.keys())
         mentions = [f"<@&{self.grade_role_ids[g]}>" for g in grades if g in self.grade_role_ids]
         return " ".join(mentions)
+
+    def _lecture_link(self, lecture):
+        """'강연 제목'을 프론트 강연 페이지 링크로 (주소가 없으면 제목만)."""
+        title = lecture.get("title", "-")
+        if self.front_url and lecture.get("id"):
+            return f"[{title}]({self.front_url}/lectures/{lecture['id']})"
+        return title
+
+    @staticmethod
+    def _enrolled_count(event):
+        """신청 인원: enrolledCount가 오면 그 값, 없으면 roster 길이, 둘 다 없으면 None(표시 안 함)."""
+        if event.get("enrolledCount") is not None:
+            return event["enrolledCount"]
+        if "roster" in event:
+            return len(event["roster"])
+        return None
+
+    @staticmethod
+    def _people_value(people):
+        """사람 목록을 카드 칸 하나에 들어가게 쉼표로 잇는다. 비어 있으면 '없음'."""
+        return (", ".join(_person(p) for p in people) or "없음")[:FIELD_VALUE_LIMIT]
+
+    def _find_speaker(self, guild, speaker):
+        """학생은 닉네임 '학번 이름', 학번이 없으면(선생님) '이름T'로 찾는다. 못 찾으면 None."""
+        if speaker.get("studentNumber"):
+            return self._members_by_student_number(guild).get(speaker["studentNumber"])
+        return self._find_teacher(guild, speaker.get("name", ""))
 
     @staticmethod
     def _members_by_student_number(guild):
