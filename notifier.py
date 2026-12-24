@@ -18,7 +18,7 @@ LECTURE_NOT_OPENED = "LECTURE_NOT_OPENED"  # 목 16:20 승인 마감, 미승인 
 APPLICATION_OPENED = "APPLICATION_OPENED"  # 목 16:20 1차 신청 시작        → 공개 채널 + 학년 역할 (여러 강연이 한꺼번에 옴)
 LECTURE_CONFIRMED = "LECTURE_CONFIRMED"    # 10명 도달(개설 확정)          → 공개 채널
 APPLICATION_CLOSED = "APPLICATION_CLOSED"  # 금 16:20 1차 마감             → 담당 선생님 DM(1차 명단)
-ADDITIONAL_RECRUITMENT_OPENED = "ADDITIONAL_RECRUITMENT_OPENED"  # 월 16:20 1차 인원 + 추가 모집 → 공개 채널 + 학년 역할
+ADDITIONAL_RECRUITMENT_OPENED = "ADDITIONAL_RECRUITMENT_OPENED"  # 월 16:20 추가 모집 오픈       → 공개 채널 + 학년 역할
 ADDITIONAL_RECRUITMENT_CLOSED = "ADDITIONAL_RECRUITMENT_CLOSED"  # 화 17:30 추가 모집 마감      → 담당 선생님 DM(최종 명단)
 LECTURE_REMINDER = "LECTURE_REMINDER"      # 화 19:00 장소·최종 인원 공지  → 공개 채널 + 신청자 태그
 NOTICE_CREATED = "NOTICE_CREATED"          # 공지 등록                     → 공개 채널 + 학년 역할
@@ -252,16 +252,11 @@ class Notifier:
             await self._send(self.council_channel_id, embed=notice)
 
     async def additional_recruitment_opened(self, event):
-        """월 16:20: 1차 인원을 공지하고 추가 모집을 연다."""
+        """월 16:20: 추가 모집을 연다."""
         lecture = event["lecture"]
-        count = self._enrolled_count(event)
-        lines = []
-        if count is not None:
-            lines.append(f"**{lecture['title']}** 강연 1차 신청 인원은 **{count}명**이에요.")
-        lines.append(f"추가 모집을 시작합니다! 마감은 **{ADDITIONAL_DEADLINE}**이에요.")
-
-        embed = self._lecture_embed(lecture, "📣추가 모집이 시작됐어요!", description="\n".join(lines),
-                                    deadline=ADDITIONAL_DEADLINE, count=count)
+        embed = self._lecture_embed(lecture, "📣추가 모집이 시작됐어요!",
+                                    description=f"추가 모집을 시작합니다! 마감은 **{ADDITIONAL_DEADLINE}**이에요.",
+                                    deadline=ADDITIONAL_DEADLINE)
         content = self._grade_mentions(lecture) or None
         await self._send(self.public_channel_id, content=content, embed=embed)
 
@@ -408,8 +403,8 @@ class Notifier:
         return embed
 
     def _lecture_embed(self, lecture, title, description=None, link_label="강연 신청하러 가기",
-                       deadline=None, count=None):
-        """강연 안내 카드. deadline을 주면 '신청 마감' 칸을 그 문구로, count를 주면 '신청 인원' 칸을 넣는다."""
+                       deadline=None):
+        """강연 안내 카드. deadline을 주면 '신청 마감' 칸을 그 문구로 바꾼다."""
         embed = self._base_embed(title, description)
         speakers = ", ".join(s["name"] for s in lecture.get("speakers", [])) or "-"
         target_grades = lecture.get("targetGrades") or []
@@ -421,8 +416,6 @@ class Notifier:
         embed.add_field(name="장소", value=lecture.get("location") or "-")
         embed.add_field(name="강연 일시", value=_date(lecture.get("lectureDate")))
         embed.add_field(name="신청 마감", value=deadline or _datetime(lecture.get("applicationDeadline")))
-        if count is not None:
-            embed.add_field(name="1차 신청 인원", value=f"{count}명")
         if self.front_url and lecture.get("id"):
             label = "신청서 링크" if link_label.startswith("신청서") else "신청 링크"
             embed.add_field(name=label, value=f"👉[{link_label}]({self.front_url}/lectures/{lecture['id']})",
