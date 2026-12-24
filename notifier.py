@@ -14,6 +14,7 @@ FOOTER = "GSM 릴스 봇"
 LECTURE_SUBMITTED = "LECTURE_SUBMITTED"    # 월~수 강연 개설(접수)        → 학생회 채널
 APPROVAL_REMINDER = "APPROVAL_REMINDER"    # 목 12:00~16:20 매시간         → 학생회 채널(미승인 강연 목록)
 LECTURE_APPROVED = "LECTURE_APPROVED"      # 학생회 승인                   → 공개 채널 + 학년 역할
+PRIVATE_LECTURE_OPENED = "PRIVATE_LECTURE_OPENED"  # 사설 강연 개설(승인 없음) → 공개 채널 + 대상 학년만 (비면 태그 없음)
 LECTURE_NOT_OPENED = "LECTURE_NOT_OPENED"  # 목 16:20 승인 마감, 미승인    → 연사 DM
 APPLICATION_OPENED = "APPLICATION_OPENED"  # 목 16:20 1차 신청 시작        → 공개 채널 + 학년 역할 (여러 강연이 한꺼번에 옴)
 LECTURE_CONFIRMED = "LECTURE_CONFIRMED"    # 10명 도달(개설 확정)          → 공개 채널
@@ -101,6 +102,7 @@ class Notifier:
             LECTURE_SUBMITTED: self.lecture_submitted,
             APPROVAL_REMINDER: self.approval_reminder,
             LECTURE_APPROVED: self.lecture_approved,
+            PRIVATE_LECTURE_OPENED: self.private_lecture_opened,
             LECTURE_NOT_OPENED: self.lecture_not_opened,
             APPLICATION_OPENED: self.application_opened,
             LECTURE_CONFIRMED: self.lecture_confirmed,
@@ -196,6 +198,18 @@ class Notifier:
         embed = self._base_embed(f"📢 {notice['title']}", notice.get("content", ""))
         mentions = " ".join(f"<@&{role_id}>" for role_id in self.grade_role_ids.values())
         content = mentions or None
+        await self._send(self.public_channel_id, content=content, embed=embed)
+
+    async def private_lecture_opened(self, event):
+        """학생이 학생회 승인 없이 사설 강연을 열면 공개 채널에 알린다."""
+        lecture = event["lecture"]
+        embed = self._base_embed("🎤사설 강연이 개설되었어요")
+        self._add_lecture_summary(embed, lecture)
+        if self.front_url and lecture.get("id"):
+            embed.add_field(name="강연 링크", value=f"👉[강연 보러 가기]({self.front_url}/lectures/{lecture['id']})",
+                            inline=False)
+        # 다른 이벤트와 달리 targetGrades가 비어 있으면 전 학년이 아니라 태그 없이 보낸다.
+        content = self._grade_mentions(lecture, all_if_empty=False) or None
         await self._send(self.public_channel_id, content=content, embed=embed)
 
     # ---------- 주간 일정 (승인 마감 · 추가 모집) ----------
@@ -452,8 +466,9 @@ class Notifier:
             used += len(value)
         return embeds
 
-    def _grade_mentions(self, lecture):
-        grades = lecture.get("targetGrades") or list(self.grade_role_ids.keys())
+    def _grade_mentions(self, lecture, all_if_empty=True):
+        """대상 학년 역할 멘션. targetGrades가 비면 all_if_empty에 따라 전 학년 또는 멘션 없음."""
+        grades = lecture.get("targetGrades") or (list(self.grade_role_ids.keys()) if all_if_empty else [])
         mentions = [f"<@&{self.grade_role_ids[g]}>" for g in grades if g in self.grade_role_ids]
         return " ".join(mentions)
 
