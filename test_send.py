@@ -95,6 +95,11 @@ SAMPLES = {
 
 # all에는 안 들어가는 추가 테스트
 EXTRA = {
+    # 라이브 전용 강연: 모든 카드의 장소 칸이 '라이브'로 나오는지 확인
+    "LIVE_ONLY": {"type": "LECTURE_REMINDER", "roster": ROSTER, "enrolledCount": 3,
+                  "lecture": {**{k: v for k, v in LECTURE.items() if k != "location"}, "liveOnly": True}},
+    # 장소가 없는 일반 강연: 장소 칸이 빠지는지 확인
+    "NO_LOCATION": {"type": "LECTURE_APPROVED", "lecture": {k: v for k, v in LECTURE.items() if k != "location"}},
     "PRIVATE_NO_TAG": {"type": "PRIVATE_LECTURE_OPENED",
                        "lecture": {**LECTURE, "id": 3, "title": "사설: 알고리즘 같이 풀기", "targetGrades": []}},
     # 신청자 150명: 명단 칸이 나눠지고 '(이어서)' 카드가 따로 오는지 확인 (가짜 학번이라 멘션은 안 감)

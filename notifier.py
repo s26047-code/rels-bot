@@ -66,6 +66,19 @@ def _lecture_datetime(lecture):
     return f"{date} {_time(time)}" if time else date
 
 
+def _location(lecture):
+    """장소 칸에 쓸 값: 라이브 전용이면 '라이브', 장소가 있으면 장소, 둘 다 아니면 None(칸을 뺀다)."""
+    if lecture.get("liveOnly"):
+        return "라이브"
+    return lecture.get("location") or None
+
+
+def _add_location(embed, lecture):
+    location = _location(lecture)
+    if location:
+        embed.add_field(name="장소", value=location)
+
+
 def _person(person):
     """학번이 있으면 '학번 이름', 없으면(선생님·졸업생) '이름'만."""
     student_number = person.get("studentNumber")
@@ -169,7 +182,7 @@ class Notifier:
         roster = event.get("roster", [])
         channel = await self._channel(self.public_channel_id)
 
-        location = lecture.get("location")
+        location = None if lecture.get("liveOnly") else lecture.get("location")  # 라이브는 모일 장소 안내를 뺀다
         count = self._enrolled_count(event)
         lines = [f"**{lecture['title']}** 강연이 **{_time(lecture.get('lectureTime'))}**에 시작됩니다."]
         if location:
@@ -333,7 +346,7 @@ class Notifier:
                 "아래 버튼을 눌러 작성해 주시면 담당 선생님께 전달됩니다.",
             )
             embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
-            embed.add_field(name="장소", value=lecture.get("location") or "-")
+            _add_location(embed, lecture)
             await member.send(embed=embed, view=reflection_view(lecture["id"]))
 
             pending.setdefault(str(member.id), []).append({
@@ -427,7 +440,7 @@ class Notifier:
         embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
         embed.add_field(name="연사자", value=speakers)
         embed.add_field(name="대상자", value=target)
-        embed.add_field(name="장소", value=lecture.get("location") or "-")
+        _add_location(embed, lecture)
         embed.add_field(name="강연 일시", value=_date(lecture.get("lectureDate")))
         embed.add_field(name="신청 마감", value=deadline or _datetime(lecture.get("applicationDeadline")))
         if self.front_url and lecture.get("id"):
@@ -442,7 +455,7 @@ class Notifier:
         speakers = ", ".join(_person(s) for s in lecture.get("speakers", [])) or "-"
         embed.add_field(name="강연 제목", value=lecture["title"], inline=False)
         embed.add_field(name="연사자", value=speakers[:FIELD_VALUE_LIMIT])
-        embed.add_field(name="장소", value=lecture.get("location") or "-")
+        _add_location(embed, lecture)
         embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
 
     def _with_roster(self, embed, roster):
