@@ -56,17 +56,24 @@ NOT_OPENED_LECTURE = {
     **PENDING_LECTURE,
     "speakers": [{"name": "이다원", "studentNumber": "1213"}, {"name": "없는학생", "studentNumber": "9999"}],
 }
+# 1차 명단: 현장(좌석 확정) / 라이브. 일부러 학번순이 아니게 넣어서 정렬되는지 본다.
 ROSTER = [
-    {"studentNumber": "1101", "name": "강민우"},
-    {"studentNumber": "1102", "name": "곽민서"},
     {"studentNumber": "2103", "name": "김동현"},
+    {"studentNumber": "1101", "name": "강민우"},
 ]
-# 최종 명단용: 1차에서 1102 곽민서가 빠지고 2명이 추가된 상황
+LIVE_ROSTER = [
+    {"studentNumber": "3201", "name": "최유나"},
+    {"studentNumber": "1102", "name": "곽민서"},
+]
+# 최종 명단: 라이브 1102 곽민서가 빠지고, 현장 3105 박서연 · 라이브 이졸업이 추가된 상황
 FINAL_ROSTER = [
     {"studentNumber": "1101", "name": "강민우"},
     {"studentNumber": "2103", "name": "김동현"},
     {"studentNumber": "3105", "name": "박서연"},
+]
+FINAL_LIVE_ROSTER = [
     {"name": "이졸업"},
+    {"studentNumber": "3201", "name": "최유나"},
 ]
 
 SAMPLES = {
@@ -79,14 +86,16 @@ SAMPLES = {
     "LECTURE_NOT_OPENED": {"type": "LECTURE_NOT_OPENED", "lecture": NOT_OPENED_LECTURE},
     "APPLICATION_OPENED": {"type": "APPLICATION_OPENED", "lecture": LECTURE},
     "LECTURE_CONFIRMED": {"type": "LECTURE_CONFIRMED", "lecture": LECTURE},
-    "APPLICATION_CLOSED": {"type": "APPLICATION_CLOSED", "lecture": LECTURE, "roster": ROSTER},
+    "APPLICATION_CLOSED": {"type": "APPLICATION_CLOSED", "lecture": LECTURE,
+                           "roster": ROSTER, "liveRoster": LIVE_ROSTER},
     "ADDITIONAL_RECRUITMENT_OPENED": {"type": "ADDITIONAL_RECRUITMENT_OPENED", "lecture": LECTURE},
     "ADDITIONAL_RECRUITMENT_CLOSED": {"type": "ADDITIONAL_RECRUITMENT_CLOSED", "lecture": LECTURE,
-                                      "roster": FINAL_ROSTER,
-                                      "added": [{"studentNumber": "3105", "name": "박서연"}, {"name": "이졸업"}],
-                                      "removed": [{"studentNumber": "1102", "name": "곽민서"}]},
-    "LECTURE_REMINDER": {"type": "LECTURE_REMINDER", "lecture": LECTURE, "roster": FINAL_ROSTER,
-                         "enrolledCount": 4},
+                                      "roster": FINAL_ROSTER, "liveRoster": FINAL_LIVE_ROSTER,
+                                      "added": [{"studentNumber": "3105", "name": "박서연", "attendance": "SEAT"},
+                                                {"name": "이졸업", "attendance": "LIVE"}],
+                                      "removed": [{"studentNumber": "1102", "name": "곽민서", "attendance": "LIVE"}]},
+    "LECTURE_REMINDER": {"type": "LECTURE_REMINDER", "lecture": LECTURE,
+                         "roster": FINAL_ROSTER, "liveRoster": FINAL_LIVE_ROSTER, "enrolledCount": 5},
     "NOTICE_CREATED": {"type": "NOTICE_CREATED",
                        "notice": {"title": "테스트 공지", "content": "공지 내용이 이렇게 보입니다."}},
     # 연사 학번을 내 서버 닉네임 학번으로 바꾸면 소감 요청 DM이 나에게 온다.
@@ -96,10 +105,13 @@ SAMPLES = {
 # all에는 안 들어가는 추가 테스트
 EXTRA = {
     # 라이브 전용 강연: 모든 카드의 장소 칸이 '라이브'로 나오는지 확인
-    "LIVE_ONLY": {"type": "LECTURE_REMINDER", "roster": ROSTER, "enrolledCount": 3,
+    # 라이브 전용 강연은 현장 구역 없이 라이브 구역만 나온다.
+    "LIVE_ONLY": {"type": "LECTURE_REMINDER", "liveRoster": FINAL_LIVE_ROSTER,
                   "lecture": {**{k: v for k, v in LECTURE.items() if k != "location"}, "liveOnly": True}},
     # 장소가 없는 일반 강연: 장소 칸이 빠지는지 확인
     "NO_LOCATION": {"type": "LECTURE_APPROVED", "lecture": {k: v for k, v in LECTURE.items() if k != "location"}},
+    # liveRoster가 없는 예전 형식: '신청자 명단'으로 roster만 나오는지 확인 (하위 호환)
+    "OLD_ROSTER": {"type": "APPLICATION_CLOSED", "lecture": LECTURE, "roster": FINAL_ROSTER},
     "PRIVATE_NO_TAG": {"type": "PRIVATE_LECTURE_OPENED",
                        "lecture": {**LECTURE, "id": 3, "title": "사설: 알고리즘 같이 풀기", "targetGrades": []}},
     # 신청자 150명: 명단 칸이 나눠지고 '(이어서)' 카드가 따로 오는지 확인 (가짜 학번이라 멘션은 안 감)

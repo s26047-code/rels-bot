@@ -86,6 +86,14 @@ def _person(person):
     return f"{student_number} {name}" if student_number else name
 
 
+ATTENDANCE_LABELS = {"SEAT": "현장", "LIVE": "라이브"}
+
+
+def _by_student_number(people):
+    """학번순 정렬. 학번이 없는 사람(선생님·졸업생)은 뒤에 이름순으로."""
+    return sorted(people, key=lambda p: (not p.get("studentNumber"), p.get("studentNumber") or "", p.get("name", "")))
+
+
 def _chunk_lines(lines, limit, sep="\n"):
     """줄 목록을 limit 글자를 넘지 않는 덩어리들로 나눈다."""
     chunks, current = [], ""
@@ -165,13 +173,12 @@ class Notifier:
 
     async def application_closed(self, event):
         lecture = event["lecture"]
-        roster = event.get("roster", [])
         embed = self._base_embed(
             "📋1차 명단",
-            f"**{lecture['title']}** 강연 신청이 마감됐습니다. 최종 신청자는 **{len(roster)}명**입니다.",
+            f"**{lecture['title']}** 강연 신청이 마감됐습니다. 최종 신청자는 **{self._total_count(event)}명**입니다.",
         )
         self._add_lecture_summary(embed, lecture)
-        embeds = self._with_roster(embed, roster)
+        embeds = self._with_roster(embed, event)
 
         await self._send_teacher(embed=embeds[0])
         for extra in embeds[1:]:
@@ -192,11 +199,12 @@ class Notifier:
         self._add_lecture_summary(embed, lecture)
         if count is not None:
             embed.add_field(name="최종 인원", value=f"{count}명")
-        embeds = self._with_roster(embed, roster) if "roster" in event else [embed]
+        has_roster = "roster" in event or "liveRoster" in event
+        embeds = self._with_roster(embed, event) if has_roster else [embed]
 
         # 멘션은 카드 안에 넣으면 알림이 안 가서 카드 위(content)에 멘션만 둔다.
         # 신청자가 많아 2000자를 넘으면 멘션을 여러 메시지로 나눠 보낸다.
-        mentions = self._member_mentions(channel.guild, roster)
+        mentions = self._member_mentions(channel.guild, roster + event.get("liveRoster", []))  # 현장 + 라이브 신청자
         chunks = _chunk_lines(mentions, CONTENT_LIMIT, sep=" ") or [None]
         first = chunks[0]
 
@@ -290,8 +298,7 @@ class Notifier:
     async def additional_recruitment_closed(self, event):
         """화 17:30: 추가 모집 마감, 담당 선생님께 최종 명단(+ 추가된 인원, 빠진 인원)을 보낸다."""
         lecture = event["lecture"]
-        roster = event.get("roster", [])
-        description = f"**{lecture['title']}** 강연 추가 모집이 마감됐습니다. 최종 신청자는 **{len(roster)}명**입니다."
+        description = f"**{lecture['title']}** 강연 추가 모집이 마감됐습니다. 최종 신청자는 **{self._total_count(event)}명**입니다."
         changes = []
         if "added" in event:
             changes.append(f"추가 {len(event['added'])}명")
@@ -302,7 +309,7 @@ class Notifier:
 
         embed = self._base_embed("📋최종 명단", description)
         self._add_lecture_summary(embed, lecture)
-        embeds = self._with_roster(embed, roster)  # 최종 명단
+        embeds = self._with_roster(embed, event)  # 최종 명단
         last = embeds[-1]
         if "added" in event:
             last.add_field(name=f"추가된 인원 ({len(event['added'])}명)",
@@ -458,25 +465,36 @@ class Notifier:
         _add_location(embed, lecture)
         embed.add_field(name="강연 일시", value=_lecture_datetime(lecture))
 
-    def _with_roster(self, embed, roster):
-        """명단을 카드 필드로 넣는다. 길면 필드를 나누고, 카드 하나에 다 안 들어가면 이어지는 카드를 만든다."""
-        title = f"신청자 명단 ({len(roster)}명)"
-        if not roster:
-            embed.add_field(name=title, value="(신청자 없음)", inline=False)
+    def _with_roster(self, embed, event):
+        """명단을 카드 필드로 넣는다. 길면 필드를 나누고, 카드 하나에 다 안 들어가면 이어지는 카드를 만든다.
+
+        - liveRoster가 오면 '현장 신청자 (N명)' / '라이브 신청자 (N명)' 구역으로 나눠 학번순으로 보여준다. 빈 구역은 뺀다.
+        - liveRoster가 없으면 예전처럼 roster만 '신청자 명단 (N명)'으로 보여준다.
+        """
+        roster = event.get("roster", [])
+        if "liveRoster" in event:
+            live = event["liveRoster"]
+            sections = [(f"{label} ({len(people)}명)", _by_student_number(people))
+                        for label, people in (("현장 신청자", roster), ("라이브 신청자", live)) if people]
+        else:
+            sections = [(f"신청자 명단 ({len(roster)}명)", roster)] if roster else []
+
+        if not sections:
+            embed.add_field(name="신청자 명단 (0명)", value="(신청자 없음)", inline=False)
             return [embed]
 
-        lines = [f"{i}. {_person(s)}" for i, s in enumerate(roster, start=1)]
         fence = len("```\n\n```")
-        fields = ["```\n" + chunk + "\n```" for chunk in _chunk_lines(lines, FIELD_VALUE_LIMIT - fence)]
-
         embeds, current, used = [embed], embed, 0
-        for i, value in enumerate(fields):
-            if used and used + len(value) > ROSTER_PER_EMBED:
-                current = self._base_embed(f"{title} (이어서)")
-                embeds.append(current)
-                used = 0
-            current.add_field(name=title if i == 0 else "​", value=value, inline=False)
-            used += len(value)
+        for title, people in sections:
+            lines = [f"{i}. {_person(s)}" for i, s in enumerate(people, start=1)]
+            fields = ["```\n" + chunk + "\n```" for chunk in _chunk_lines(lines, FIELD_VALUE_LIMIT - fence)]
+            for i, value in enumerate(fields):
+                if used and used + len(value) > ROSTER_PER_EMBED:
+                    current = self._base_embed("신청자 명단 (이어서)")
+                    embeds.append(current)
+                    used = 0
+                current.add_field(name=title if i == 0 else "\u200b", value=value, inline=False)
+                used += len(value)
         return embeds
 
     def _grade_mentions(self, lecture, all_if_empty=True):
@@ -494,17 +512,25 @@ class Notifier:
 
     @staticmethod
     def _enrolled_count(event):
-        """신청 인원: enrolledCount가 오면 그 값, 없으면 roster 길이, 둘 다 없으면 None(표시 안 함)."""
+        """신청 인원: enrolledCount가 오면 그 값, 없으면 현장+라이브 명단 수, 명단도 없으면 None(표시 안 함)."""
         if event.get("enrolledCount") is not None:
             return event["enrolledCount"]
-        if "roster" in event:
-            return len(event["roster"])
+        if "roster" in event or "liveRoster" in event:
+            return Notifier._total_count(event)
         return None
 
     @staticmethod
+    def _total_count(event):
+        """현장 + 라이브 신청자 수 (liveRoster가 없으면 roster만)."""
+        return len(event.get("roster", [])) + len(event.get("liveRoster", []))
+
+    @staticmethod
     def _people_value(people):
-        """사람 목록을 카드 칸 하나에 들어가게 쉼표로 잇는다. 비어 있으면 '없음'."""
-        return (", ".join(_person(p) for p in people) or "없음")[:FIELD_VALUE_LIMIT]
+        """사람 목록을 카드 칸 하나에 들어가게 쉼표로 잇는다. attendance가 있으면 이름 옆에 (현장)/(라이브). 비어 있으면 '없음'."""
+        def label(p):
+            kind = ATTENDANCE_LABELS.get(p.get("attendance"))
+            return f"{_person(p)} ({kind})" if kind else _person(p)
+        return (", ".join(label(p) for p in people) or "없음")[:FIELD_VALUE_LIMIT]
 
     def _find_speaker(self, guild, speaker):
         """학생은 닉네임 '학번 이름', 학번이 없으면(선생님) '이름T'로 찾는다. 못 찾으면 None."""
