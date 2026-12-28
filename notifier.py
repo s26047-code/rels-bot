@@ -175,7 +175,7 @@ class Notifier:
         lecture = event["lecture"]
         embed = self._base_embed(
             "📋1차 명단",
-            f"**{lecture['title']}** 강연 신청이 마감됐습니다. 최종 신청자는 **{self._total_count(event)}명**입니다.",
+            f"**{lecture['title']}** 강연 신청이 마감됐습니다. 최종 신청자는 **{self._total_count(event) or 0}명**입니다.",
         )
         self._add_lecture_summary(embed, lecture)
         embeds = self._with_roster(embed, event)
@@ -190,7 +190,7 @@ class Notifier:
         channel = await self._channel(self.public_channel_id)
 
         location = None if lecture.get("liveOnly") else lecture.get("location")  # 라이브는 모일 장소 안내를 뺀다
-        count = self._enrolled_count(event)
+        count = self._total_count(event)
         lines = [f"**{lecture['title']}** 강연이 **{_time(lecture.get('lectureTime'))}**에 시작됩니다."]
         if location:
             lines.append(f"신청한 청취자들은 **{location}**(으)로 와주시길 바랍니다.")
@@ -298,7 +298,7 @@ class Notifier:
     async def additional_recruitment_closed(self, event):
         """화 17:30: 추가 모집 마감, 담당 선생님께 최종 명단(+ 추가된 인원, 빠진 인원)을 보낸다."""
         lecture = event["lecture"]
-        description = f"**{lecture['title']}** 강연 추가 모집이 마감됐습니다. 최종 신청자는 **{self._total_count(event)}명**입니다."
+        description = f"**{lecture['title']}** 강연 추가 모집이 마감됐습니다. 최종 신청자는 **{self._total_count(event) or 0}명**입니다."
         changes = []
         if "added" in event:
             changes.append(f"추가 {len(event['added'])}명")
@@ -511,18 +511,21 @@ class Notifier:
         return title
 
     @staticmethod
-    def _enrolled_count(event):
-        """신청 인원: enrolledCount가 오면 그 값, 없으면 현장+라이브 명단 수, 명단도 없으면 None(표시 안 함)."""
-        if event.get("enrolledCount") is not None:
-            return event["enrolledCount"]
-        if "roster" in event or "liveRoster" in event:
-            return Notifier._total_count(event)
-        return None
-
-    @staticmethod
     def _total_count(event):
-        """현장 + 라이브 신청자 수 (liveRoster가 없으면 roster만)."""
-        return len(event.get("roster", [])) + len(event.get("liveRoster", []))
+        """현장 + 라이브 인원. 둘 다 모르면 None(표시 안 함).
+
+        - 현장: enrolledCount, 없으면 roster 길이
+        - 라이브: liveCount, 없으면 liveRoster 길이
+        """
+        def count(count_key, roster_key):
+            if event.get(count_key) is not None:
+                return event[count_key]
+            if roster_key in event:
+                return len(event[roster_key])
+            return None
+
+        counts = [c for c in (count("enrolledCount", "roster"), count("liveCount", "liveRoster")) if c is not None]
+        return sum(counts) if counts else None
 
     @staticmethod
     def _people_value(people):

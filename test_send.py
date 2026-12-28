@@ -87,15 +87,19 @@ SAMPLES = {
     "APPLICATION_OPENED": {"type": "APPLICATION_OPENED", "lecture": LECTURE},
     "LECTURE_CONFIRMED": {"type": "LECTURE_CONFIRMED", "lecture": LECTURE},
     "APPLICATION_CLOSED": {"type": "APPLICATION_CLOSED", "lecture": LECTURE,
-                           "roster": ROSTER, "liveRoster": LIVE_ROSTER},
-    "ADDITIONAL_RECRUITMENT_OPENED": {"type": "ADDITIONAL_RECRUITMENT_OPENED", "lecture": LECTURE},
+                           "roster": ROSTER, "liveRoster": LIVE_ROSTER, "enrolledCount": 2, "liveCount": 2},
+    # 명단 없이 인원 수만 온다. (카드에는 인원을 표시하지 않음)
+    "ADDITIONAL_RECRUITMENT_OPENED": {"type": "ADDITIONAL_RECRUITMENT_OPENED", "lecture": LECTURE,
+                                      "enrolledCount": 2, "liveCount": 2},
     "ADDITIONAL_RECRUITMENT_CLOSED": {"type": "ADDITIONAL_RECRUITMENT_CLOSED", "lecture": LECTURE,
                                       "roster": FINAL_ROSTER, "liveRoster": FINAL_LIVE_ROSTER,
+                                      "enrolledCount": 3, "liveCount": 2,
                                       "added": [{"studentNumber": "3105", "name": "박서연", "attendance": "SEAT"},
                                                 {"name": "이졸업", "attendance": "LIVE"}],
                                       "removed": [{"studentNumber": "1102", "name": "곽민서", "attendance": "LIVE"}]},
     "LECTURE_REMINDER": {"type": "LECTURE_REMINDER", "lecture": LECTURE,
-                         "roster": FINAL_ROSTER, "liveRoster": FINAL_LIVE_ROSTER, "enrolledCount": 5},
+                         "roster": FINAL_ROSTER, "liveRoster": FINAL_LIVE_ROSTER,
+                         "enrolledCount": 3, "liveCount": 2},
     "NOTICE_CREATED": {"type": "NOTICE_CREATED",
                        "notice": {"title": "테스트 공지", "content": "공지 내용이 이렇게 보입니다."}},
     # 연사 학번을 내 서버 닉네임 학번으로 바꾸면 소감 요청 DM이 나에게 온다.
@@ -111,6 +115,9 @@ EXTRA = {
     # 장소가 없는 일반 강연: 장소 칸이 빠지는지 확인
     "NO_LOCATION": {"type": "LECTURE_APPROVED", "lecture": {k: v for k, v in LECTURE.items() if k != "location"}},
     # liveRoster가 없는 예전 형식: '신청자 명단'으로 roster만 나오는지 확인 (하위 호환)
+    # 1차 명단이 없던 강연의 최종 명단: added/removed가 빠져서 명단만 나온다.
+    "FINAL_NO_CHANGES": {"type": "ADDITIONAL_RECRUITMENT_CLOSED", "lecture": LECTURE,
+                         "roster": FINAL_ROSTER, "liveRoster": FINAL_LIVE_ROSTER, "enrolledCount": 3, "liveCount": 2},
     "OLD_ROSTER": {"type": "APPLICATION_CLOSED", "lecture": LECTURE, "roster": FINAL_ROSTER},
     "PRIVATE_NO_TAG": {"type": "PRIVATE_LECTURE_OPENED",
                        "lecture": {**LECTURE, "id": 3, "title": "사설: 알고리즘 같이 풀기", "targetGrades": []}},
