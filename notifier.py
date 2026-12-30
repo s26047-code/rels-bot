@@ -290,7 +290,7 @@ class Notifier:
         """월 16:20: 추가 모집을 연다."""
         lecture = event["lecture"]
         embed = self._lecture_embed(lecture, "📣추가 모집이 시작됐어요!",
-                                    description=f"추가 모집을 시작합니다! 마감은 **{ADDITIONAL_DEADLINE}**이에요.",
+                                    description=f"**{lecture['title']}**의 추가모집이 시작되었습니다.",
                                     deadline=ADDITIONAL_DEADLINE)
         content = self._grade_mentions(lecture) or None
         await self._send(self.public_channel_id, content=content, embed=embed)
