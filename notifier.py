@@ -175,7 +175,7 @@ class Notifier:
         lecture = event["lecture"]
         embed = self._base_embed(
             "📋1차 명단",
-            f"**{lecture['title']}** 강연 신청이 마감됐습니다. 최종 신청자는 **{self._total_count(event) or 0}명**입니다.",
+            f"**{lecture['title']}** 강연 신청이 마감됐습니다.\n최종 신청자는 **{self._total_count(event) or 0}명**입니다.",
         )
         self._add_lecture_summary(embed, lecture)
         embeds = self._with_roster(embed, event)
@@ -298,7 +298,7 @@ class Notifier:
     async def additional_recruitment_closed(self, event):
         """화 17:30: 추가 모집 마감, 담당 선생님께 최종 명단(+ 추가된 인원, 빠진 인원)을 보낸다."""
         lecture = event["lecture"]
-        description = f"**{lecture['title']}** 강연 추가 모집이 마감됐습니다. 최종 신청자는 **{self._total_count(event) or 0}명**입니다."
+        description = f"**{lecture['title']}** 강연 추가 모집이 마감됐습니다.\n최종 신청자는 **{self._total_count(event) or 0}명**입니다."
         changes = []
         if "added" in event:
             changes.append(f"추가 {len(event['added'])}명")
